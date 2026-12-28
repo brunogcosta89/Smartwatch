@@ -54,7 +54,7 @@
   .chips button { padding:0 16px; border:1px solid var(--axis); border-radius:22px; } .chips [aria-pressed=true] { background:var(--text); border-color:var(--text); color:var(--bg); font-weight:600; }
   .field { display:flex; align-items:center; gap:16px; min-height:48px; margin-top:4px; } .field span { flex:0 0 92px; color:var(--soft); }
   .field input,.field select { flex:1; min-width:0; min-height:40px; font:inherit; color:inherit; accent-color:var(--steps); } .field input[type=text],.field select { padding:0 12px; border:1px solid var(--axis); border-radius:10px; background:var(--bg); }
-  .field input[type=color] { padding:0; border:0; background:none; }
+  .field input[type=color] { padding:0; border:0; background:none; border-radius:10px; overflow:hidden; } .field input[type=color]::-webkit-color-swatch-wrapper { padding:0; } .field input[type=color]::-webkit-color-swatch { border:0; border-radius:10px; }
   .link { min-height:32px; padding:0; color:var(--bad); }
   .faces { display:flex; gap:12px; overflow-x:auto; padding-bottom:4px; } .faces button { flex:none; font-size:13px; color:var(--soft); } .faces canvas,.faces img { display:block; width:84px; height:84px; margin-bottom:6px; background:#000; }
   #go { flex:none; padding:0 18px; border-radius:22px; background:var(--text); color:var(--bg); font-weight:700; font-size:15px; }
@@ -87,7 +87,7 @@
 </main>
 <footer><div><p id="status" role="status"></p><button id="go">Atualizar</button></div></footer>
 <script type="module">
-import { Watch } from './watch.js?v=5';
+import { Watch, asError } from './watch.js?v=6';
 import { byDay, dayKey } from './history.js?v=4';
 import { editor } from './mostrador.js?v=5';
 
@@ -285,7 +285,8 @@ async function ensure(showAll) {
   if (info.face) faces.setScreen(info.face);
   try { await watch.setTime(); } catch (e) { log(`hora: ${e.message}`); }
 }
-function failed(e) {
+function failed(problem) {
+  const e = asError(problem);
   log(`erro: ${e.name}: ${e.message}`);
   status(e.name === 'NotFoundError' ? 'Relógio não encontrado. Feche o app da QCY e acenda a tela do relógio.' : `Não deu certo: ${e.message}`, 'bad');
 }

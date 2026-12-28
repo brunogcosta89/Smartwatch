@@ -36,6 +36,9 @@ export function parse(f) {
   }
 }
 
+/** O Bluefy avisa falhas com texto puro em vez de Error. */
+export const asError = (e) => (e instanceof Error ? e : Object.assign(new Error(e?.message || String(e)), { name: e?.name || 'Error' }));
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const tooBig = () => Object.assign(new Error('o mostrador ficou grande demais para o relógio'), { tooBig: true });
 
 /** A lista de recursos diz se o relógio só responde depois de pareado. */
@@ -69,11 +72,11 @@ export class Watch extends EventTarget {
       try {
         this.#extra = await this.#open(server, EXTRA);
       } catch (e) {
-        this.#log(`canal extra indisponível: ${e.message}`);
+        this.#log(`canal extra indisponível: ${asError(e).message}`);
       }
     } catch (e) {
       this.disconnect();
-      throw e;
+      throw asError(e);
     }
   }
 
@@ -89,8 +92,10 @@ export class Watch extends EventTarget {
       if (ids === MAIN) this.needsBind = needsBind(v);
       else if (v.length > 1) { const max = v[0] << 8 | v[1]; if (max >= 20 && max <= 512) this.#max = max; }
     } catch (e) {
-      this.#log(`recursos ${ids.service.slice(4, 8)}: não lidos (${e.message})`);
+      this.#log(`recursos ${ids.service.slice(4, 8)}: não lidos (${asError(e).message})`);
     }
+    const can = write.properties;
+    this.#log(`escrita ${ids.write.slice(4, 8)}: com resposta ${can?.write ?? '?'}, sem resposta ${can?.writeWithoutResponse ?? '?'}`);
     return write;
   }
 
@@ -106,15 +111,15 @@ export class Watch extends EventTarget {
 
   // Um envio por vez: o Bluetooth recusa operações simultâneas.
   #send(...bytes) { return this.#write(new Uint8Array(bytes)); }
-  #write(data, extra = false) {
+  #write(data, extra = false, quick = false) {
     const job = this.#queue.then(async () => {
       const c = extra ? this.#extra : this.#main;
       if (!c) throw new Error('O relógio não está conectado');
       if (!extra) this.#log(`> ${toHex(data)}`);
-      if (c.properties?.write === false && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(data);
+      if (extra ? quick : c.properties?.write === false && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(data);
       else if (c.writeValueWithResponse) await c.writeValueWithResponse(data);
       else await c.writeValue(data);
-    });
+    }).catch((e) => { throw asError(e); });
     this.#queue = job.catch(() => {});
     return job;
   }
@@ -238,22 +243,24 @@ export class Watch extends EventTarget {
     if (!this.#extra) throw new Error('este relógio não abriu o canal de mostradores');
     if (info.room && file.length > info.room) throw tooBig();
     if (info.slots > 1) { const n = await this.#slot(Math.min(info.slots, 9)); await this.#ask('faceSlotSet', 0x26, 0x06, n); }
-    // O tamanho do pacote depende do celular, que não o informa: tenta o maior e diminui se for recusado.
-    const sizes = [...new Set([244, 182, 20].map((n) => Math.min(n, this.#max)))];
-    for (const [i, size] of sizes.entries()) {
-      try { return await this.#pieces(file, size - 3, onProgress); }
+    // Pacote e modo de escrita aceitos dependem do celular, que não os informa (e o iPhone descarta em silêncio
+    // o que passa do limite): tenta do mais rápido ao mais lento até o relógio confirmar o primeiro bloco.
+    const c = this.#extra, modes = [c.writeValueWithoutResponse && c.properties?.writeWithoutResponse !== false, false].filter((m, i) => m || i);
+    const ways = [...new Set([244, 182, 20].map((n) => Math.min(n, this.#max)))].flatMap((size) => modes.map((quick) => [size, !!quick]));
+    for (const [i, [size, quick]] of ways.entries()) {
+      try { return await this.#pieces(file, size - 3, quick, onProgress); }
       catch (e) {
-        if (!e.refused || i === sizes.length - 1 || !this.#extra) throw e;
-        this.#log(`pacote de ${size} recusado: ${e.message}`);
+        this.#log(`pacote de ${size} ${quick ? 'sem' : 'com'} resposta: ${e.message}`);
+        if (!e.refused || i === ways.length - 1 || !this.#extra) throw e;
       }
     }
   }
-  async #pieces(file, size, onProgress) {
+  async #pieces(file, size, quick, onProgress) {
     const ready = this.#wait('faceReady', 10000);
     await this.#send(0x26, 0x02); await ready.promise;
     this.#log(`enviando mostrador: ${file.length} bytes em pacotes de ${size + 3}`);
     const count = Math.ceil(file.length / size);
-    let next = 0, retries = 0, sent = 0;
+    let next = 0, retries = 0, answered = false;
     const status = (s) => {
       if (s?.code === 1) throw new Error('o relógio recebeu com erro. Tente de novo com o celular mais perto');
       if (s?.code === 2) throw tooBig();
@@ -262,7 +269,7 @@ export class Watch extends EventTarget {
       next = s.from; return true;
     };
     let heard = null;
-    const listen = (e) => { if (e.detail.code >= 1 && e.detail.code <= 3) heard = e.detail; };
+    const listen = (e) => { answered = true; if (e.detail.code >= 1 && e.detail.code <= 3) heard = e.detail; };
     this.addEventListener('faceStatus', listen);
     try {
       for (;;) {
@@ -271,8 +278,8 @@ export class Watch extends EventTarget {
           piece.set([0x27, n >> 8, n & 255]); piece.set(file.subarray(from, from + size), 3);
           // A cada 4096 bytes o relógio grava e avisa que pode continuar.
           const stop = next < count && (next * size >> 12) !== (n * size >> 12) ? this.#wait('faceStatus', 10000) : null;
-          try { await this.#write(piece, true); sent++; }
-          catch (e) { stop?.stop(); if (!sent) e.refused = true; throw e; }
+          try { await this.#write(piece, true, quick); if (quick) await pause(4); }   // sem resposta, a folga evita encher a fila do celular
+          catch (e) { stop?.stop(); throw e; }
           if (stop) await stop.promise;
           if (heard) { const s = heard; heard = null; if (status(s)) continue; }
           onProgress(Math.floor(next / count * 100));
@@ -282,7 +289,8 @@ export class Watch extends EventTarget {
         const s = await end.promise; heard = null;
         if (!status(s)) return;
       }
-    } finally { this.removeEventListener('faceStatus', listen); }
+    } catch (e) { if (!answered) e.refused = true; throw e; }
+    finally { this.removeEventListener('faceStatus', listen); }
   }
 
   startHeart() { return this.#send(0xe5, 0x11); }

@@ -28,7 +28,7 @@ assert.equal(v.getUint32(24 + 4, true), 24 + 72 + 2);
 assert.throws(() => build({ id: 1, w: 3, h: 3, screen: 2, packed: true }, [part(T.HOUR, 2)]), /fora da tela/);
 
 /* ---- Envio ---- */
-function fake({ limit = Infinity, again = 0, max = 244, slots = 2, small = false } = {}) {
+function fake({ limit = Infinity, again = 0, max = 244, slots = 2, small = false, only = '', cut = Infinity } = {}) {
   const got = [], log = []; let tries = again, size;
   const chr = () => Object.assign(new EventTarget(), { startNotifications: async () => {}, readValue: async () => new DataView(new ArrayBuffer(15)) });
   const n = chr(), w = chr(), n2 = chr(), w2 = chr(), dev = new EventTarget();
@@ -43,20 +43,23 @@ function fake({ limit = Infinity, again = 0, max = 244, slots = 2, small = false
     if (d[1] === 2) { got.length = 0; say(0x26, 2); }
     if (d[1] === 3) say(0x26, 3, got.length * 241 > limit ? 2 : 0);
   };
-  w2.writeValueWithResponse = async (d) => {
-    if (small && d.length > 20) throw new Error('longo demais');
-    const i = d[1] << 8 | d[2]; size ??= d.length - 3; if (small) size = 17;
+  const take = async (d) => {
+    if (small && d.length > 20) throw 'longo demais';                                              // o Bluefy rejeita com texto puro
+    if (d.length > cut) return;                                                                    // o iPhone descarta em silêncio
+    const i = d[1] << 8 | d[2]; if (!i) size = d.length - 3;
     if (tries && i === 20) { tries--; return say(0x26, 3, 3, 0, 5); }                               // "repita desde o 5"
     got[i] = d.slice(3);
     if (((i + 1) * size >> 12) !== (i * size >> 12)) say(0x26, 3, 4);
   };
+  w2.writeValueWithResponse = only === 'quick' ? async () => { throw 'Writing is not permitted.'; } : take;
+  if (only) { w2.writeValueWithoutResponse = only === 'quick' ? take : async () => { throw 'recusado'; }; }
   dev.gatt = { connected: true, disconnect() {}, connect: async () => ({ getPrimaryService: async (s) => ({ getCharacteristic: async (c) => (c.includes('33f1') ? w : c.includes('33f2') ? n : c.includes('34f1') ? w2 : n2) }) }) };
   Object.defineProperty(globalThis, 'navigator', { value: { bluetooth: { requestDevice: async () => dev } }, configurable: true });
   return { log, file: () => Uint8Array.from(got.flatMap((x) => [...x])) };
 }
 const { Watch } = await import('./watch.js');
 const big = Uint8Array.from({ length: 20000 }, (_, i) => i * 7);
-for (const how of [{}, { again: 1 }, { small: true }, { max: 20 }, { slots: 1 }]) {
+for (const how of [{}, { again: 1 }, { small: true }, { max: 20 }, { slots: 1 }, { only: 'quick' }, { only: 'slow' }, { only: 'quick', cut: 182 }]) {
   const sim = fake(how), watch = new Watch(); let pct = 0;
   await watch.connect();
   const face = await watch.face();
