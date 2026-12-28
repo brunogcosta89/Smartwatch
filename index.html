@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Teste do relógio</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --text:#16181d; --soft:#5d6470; --line:#dfe2e8; --accent:#1c5fd4; --on:#fff; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101216; --card:#1a1d23; --text:#eef0f4; --soft:#a2a9b6; --line:#2e333c; --accent:#86b0ff; --on:#0c1a33; --bad:#ff9d94; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.45 system-ui, sans-serif; }
+  main { max-width:520px; margin:auto; padding:max(24px, env(safe-area-inset-top)) 16px 40px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  p { margin:0 0 16px; }
+  .soft { color:var(--soft); }
+  #status { min-height:1.45em; }
+  #status.bad { color:var(--bad); }
+  button { width:100%; min-height:50px; margin-bottom:10px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--text); font:inherit; font-weight:600; }
+  button.main { background:var(--accent); border-color:var(--accent); color:var(--on); }
+  button:disabled { opacity:.45; }
+  button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  dl { margin:16px 0; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  dl div { display:flex; justify-content:space-between; gap:16px; padding:14px 16px; }
+  dl div + div { border-top:1px solid var(--line); }
+  dt { color:var(--soft); }
+  dd { margin:0; font-weight:600; text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+  summary { padding:10px 0; cursor:pointer; }
+  pre { margin:0 0 10px; padding:12px; max-height:320px; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:12px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Teste do relógio</h1>
+  <p class="soft">Feche o app da QCY antes de conectar. Nada é enviado para a internet.</p>
+  <p id="status" role="status">Desconectado</p>
+
+  <button id="connect" class="main">Conectar</button>
+  <button id="all">Não achou? Mostrar todos os aparelhos</button>
+  <button id="off" hidden>Desconectar</button>
+
+  <dl>
+    <div><dt>Bateria</dt><dd id="battery">–</dd></div>
+    <div><dt>Firmware</dt><dd id="version">–</dd></div>
+    <div><dt>Mostrador</dt><dd id="face">–</dd></div>
+    <div><dt>Batimentos</dt><dd id="heart">–</dd></div>
+  </dl>
+  <button id="measure" disabled>Medir batimentos</button>
+
+  <details>
+    <summary>Registro técnico</summary>
+    <pre id="log"></pre>
+    <button id="copy">Copiar registro</button>
+  </details>
+</main>
+<script type="module">
+import { Watch } from './watch.js';
+
+const $ = (id) => document.getElementById(id);
+const watch = new Watch();
+let measuring = false, timer;
+
+function status(text, bad = false) { $('status').textContent = text; $('status').classList.toggle('bad', bad); }
+function log(text) { $('log').textContent += `${new Date().toLocaleTimeString('pt-BR')}  ${text}\n`; }
+function connected(on) {
+  $('connect').hidden = $('all').hidden = on;
+  $('off').hidden = !on;
+  $('measure').disabled = !on;
+}
+function setMeasuring(on) {
+  measuring = on;
+  clearTimeout(timer);
+  $('measure').textContent = on ? 'Parar medição' : 'Medir batimentos';
+}
+
+async function connect(showAll) {
+  $('connect').disabled = $('all').disabled = true;
+  status('Conectando…');
+  try {
+    await watch.connect(showAll);
+    connected(true);
+    let failed = 0;
+    const reads = {
+      battery: async () => `${await watch.battery()}%`,
+      version: () => watch.version(),
+      face: async () => { const { width, height } = await watch.face(); return `${width} × ${height} px`; },
+    };
+    for (const [id, read] of Object.entries(reads)) {
+      try { $(id).textContent = await read(); }
+      catch (e) { failed++; $(id).textContent = 'sem resposta'; log(`${id}: ${e.message}`); }
+    }
+    if (!$('off').hidden) status(failed ? 'Conectado, mas o relógio não respondeu a tudo. Copie o registro técnico.' : 'Conectado', failed > 0);
+  } catch (e) {
+    log(`erro: ${e.name}: ${e.message}`);
+    status(e.name === 'NotFoundError' ? 'Nenhum relógio escolhido.' : `Não conectou: ${e.message}`, true);
+  }
+  $('connect').disabled = $('all').disabled = false;
+}
+
+async function measure() {
+  try {
+    if (measuring) { setMeasuring(false); await watch.stopHeart(); return; }
+    setMeasuring(true);
+    $('heart').textContent = 'medindo…';
+    timer = setTimeout(() => {
+      if ($('heart').textContent === 'medindo…') $('heart').textContent = 'sem leitura';
+      measure();
+    }, 60000);
+    await watch.startHeart();
+  } catch (e) { setMeasuring(false); $('heart').textContent = '–'; log(`erro: ${e.message}`); status(e.message, true); }
+}
+
+watch.addEventListener('log', (e) => log(e.detail));
+watch.addEventListener('heart', (e) => { $('heart').textContent = `${e.detail} bpm`; });
+watch.addEventListener('heartFailed', () => { setMeasuring(false); $('heart').textContent = 'sem leitura (relógio no pulso?)'; });
+watch.addEventListener('heartStopped', () => { setMeasuring(false); if ($('heart').textContent === 'medindo…') $('heart').textContent = 'sem leitura'; });
+watch.addEventListener('disconnected', () => { setMeasuring(false); connected(false); status('Desconectado'); });
+
+$('connect').onclick = () => connect(false);
+$('all').onclick = () => connect(true);
+$('off').onclick = () => watch.disconnect();
+$('measure').onclick = measure;
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('log').textContent); $('copy').textContent = 'Copiado'; }
+  catch { getSelection().selectAllChildren($('log')); $('copy').textContent = 'Texto selecionado: toque em Copiar'; }
+};
+
+if (!navigator.bluetooth) {
+  $('connect').disabled = $('all').disabled = true;
+  status('Este navegador não acessa Bluetooth. No iPhone, abra esta página no app Bluefy.', true);
+}
+</script>
+</body>
+</html>
