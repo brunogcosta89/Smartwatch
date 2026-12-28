@@ -27,6 +27,8 @@
   dd { margin:0; font-weight:600; text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
   summary { padding:10px 0; cursor:pointer; }
   pre { margin:0 0 10px; padding:12px; max-height:320px; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:12px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
+  h2 { font-size:18px; margin:24px 0 0; }
+  #days dl { margin-top:8px; }
   [hidden] { display:none; }
 </style>
 </head>
@@ -48,6 +50,8 @@
     <div><dt>Batimentos</dt><dd id="heart">–</dd></div>
   </dl>
   <button id="measure" disabled>Medir batimentos</button>
+  <button id="sync" class="main" disabled>Ler histórico</button>
+  <div id="days"></div>
 
   <details>
     <summary>Registro técnico</summary>
@@ -56,7 +60,8 @@
   </details>
 </main>
 <script type="module">
-import { Watch } from './watch.js?v=2';
+import { Watch } from './watch.js?v=3';
+import { byDay } from './history.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const watch = new Watch();
@@ -67,12 +72,13 @@ function log(text) { $('log').textContent += `${new Date().toLocaleTimeString('p
 function connected(on) {
   $('connect').hidden = $('all').hidden = on;
   $('off').hidden = !on;
-  $('measure').disabled = true;
+  $('measure').disabled = $('sync').disabled = true;
   $('pair').hidden = true;
 }
 function setMeasuring(on) {
   measuring = on;
   clearTimeout(timer);
+  $('sync').disabled = on || $('off').hidden;
   $('measure').textContent = on ? 'Parar medição' : 'Medir batimentos';
 }
 
@@ -91,7 +97,7 @@ async function readAll() {
     catch (e) { failed++; $(id).textContent = 'sem resposta'; log(`${id}: ${e.message}`); }
   }
   if ($('off').hidden) return;
-  $('measure').disabled = false;
+  $('measure').disabled = $('sync').disabled = false;
   status(failed ? 'Conectado, mas o relógio não respondeu a tudo. Copie o registro técnico.' : 'Conectado', failed > 0);
 }
 
@@ -127,6 +133,47 @@ async function connect(showAll) {
   $('connect').disabled = $('all').disabled = false;
 }
 
+const NAMES = { steps: 'passos', heart: 'batimentos', sleep: 'sono', oxygen: 'oxigênio', stress: 'estresse' };
+
+function showDays(days) {
+  $('days').replaceChildren(...days.flatMap((d) => {
+    const [y, m, day] = d.day.split('-').map(Number);
+    const title = document.createElement('h2');
+    title.textContent = new Date(y, m - 1, day).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const rows = [
+      ['Passos', d.steps === null ? null : d.steps.toLocaleString('pt-BR')],
+      ['Batimentos', d.heart && `média ${d.heart.avg} (${d.heart.min} a ${d.heart.max})`],
+      ['Sono', d.sleep === null ? null : `${Math.floor(d.sleep / 60)} h ${d.sleep % 60} min`],
+      ['Oxigênio', d.oxygen && `média ${d.oxygen.avg}%`],
+      ['Estresse', d.stress && `média ${d.stress.avg}`],
+    ].filter(([, v]) => v);
+    const list = document.createElement('dl');
+    for (const [name, value] of rows) {
+      const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = name; dd.textContent = value;
+      row.append(dt, dd); list.append(row);
+    }
+    return [title, list];
+  }));
+}
+
+async function sync() {
+  $('sync').disabled = $('measure').disabled = true;
+  const history = {}, failed = [];
+  for (const [kind, name] of Object.entries(NAMES)) {
+    if ($('off').hidden) break;
+    status(`Lendo ${name}…`);
+    try { history[kind] = await watch.history(kind); }
+    catch (e) { failed.push(name); log(`${name}: ${e.message}`); }
+  }
+  const days = byDay(history);
+  showDays(days);
+  if ($('off').hidden) return status('O relógio desconectou durante a leitura.', true);
+  $('sync').disabled = $('measure').disabled = false;
+  if (failed.length) status(`Não consegui ler: ${failed.join(', ')}.`, true);
+  else status(days.length ? 'Histórico lido' : 'O relógio não tem histórico guardado.');
+}
+
 async function measure() {
   try {
     if (measuring) { setMeasuring(false); await watch.stopHeart(); return; }
@@ -151,6 +198,7 @@ $('all').onclick = () => connect(true);
 $('pair').onclick = pair;
 $('off').onclick = () => watch.disconnect();
 $('measure').onclick = measure;
+$('sync').onclick = sync;
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('log').textContent); $('copy').textContent = 'Copiado'; }
   catch { getSelection().selectAllChildren($('log')); $('copy').textContent = 'Texto selecionado: toque em Copiar'; }

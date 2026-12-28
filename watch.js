@@ -1,5 +1,6 @@
 // Comunicação com o QCY Watch GT por Web Bluetooth.
 // Pareia e lê dados. Não acerta a hora nem muda configurações.
+import { REQUESTS, decode, startsWith } from './history.js?v=3';
 
 const uuid = (s) => `0000${s}-0000-1000-8000-00805f9b34fb`;
 const MAIN = { service: uuid('55ff'), write: uuid('33f1'), notify: uuid('33f2') };
@@ -33,7 +34,7 @@ export function parse(f) {
 export const needsBind = (v) => v.length >= 15 && (v[v.length - 13] & 4) !== 0;
 
 export class Watch extends EventTarget {
-  #main; #device; needsBind = false; #queue = Promise.resolve();
+  #main; #device; needsBind = false; #collect = null; #queue = Promise.resolve();
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   #log(text) { this.#emit('log', text); }
@@ -88,6 +89,7 @@ export class Watch extends EventTarget {
 
   #heard(view) {
     const f = this.#bytes(view).slice();
+    if (this.#collect?.(f)) return;
     this.#log(`< ${toHex(f)}`);
     const event = parse(f);
     if (event) this.#emit(event.type, event.value);
@@ -151,6 +153,42 @@ export class Watch extends EventTarget {
   battery() { return this.#ask('battery', 0xa2); }
   version() { return this.#ask('version', 0xa1); }
   face() { return this.#ask('face', 0x26, 0x01); }
+  /**
+   * Lê um tipo de histórico: heart, steps, sleep, oxygen ou stress.
+   * Um por vez. O registro técnico guarda só a contagem, porque são dados de saúde.
+   */
+  history(kind) {
+    const { send, codes, end } = REQUESTS[kind];
+    return new Promise((resolve, reject) => {
+      const frames = [];
+      let timer;
+      const done = (error) => {
+        clearTimeout(timer);
+        this.#collect = null;
+        this.removeEventListener('disconnected', lost);
+        if (error) return reject(error);
+        const records = decode(kind, frames);
+        this.#log(`${kind}: ${frames.length} respostas, ${records.length} registros`);
+        resolve(records);
+      };
+      const lost = () => done(new Error('o relógio desconectou'));
+      const wait = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => done(new Error(frames.length ? 'o histórico veio incompleto' : 'o relógio não respondeu')), 8000);
+      };
+      this.#collect = (f) => {
+        if (!codes.includes(f[0])) return false;
+        // F7 03 é o batimento do momento, que pode chegar no meio do histórico.
+        if (kind === 'heart' && f[1] === 0x03) return true;
+        if (startsWith(f, end)) done();
+        else { frames.push(f); wait(); }
+        return true;
+      };
+      this.addEventListener('disconnected', lost);
+      wait();
+      this.#send(...send).catch(done);
+    });
+  }
   startHeart() { return this.#send(0xe5, 0x11); }
   stopHeart() { return this.#send(0xe5, 0x00); }
   disconnect() { if (this.#device?.gatt.connected) this.#device.gatt.disconnect(); }

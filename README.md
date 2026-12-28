@@ -2,7 +2,7 @@
 
 Lê dados do **QCY Watch GT** por Bluetooth, direto do navegador, sem o app da QCY.
 
-Esta primeira versão é um teste: mostra bateria, firmware, tamanho do mostrador e batimentos ao vivo. Pareia com o relógio, não muda configurações e não envia dados para a internet.
+Esta primeira versão é um teste: mostra bateria, firmware, tamanho do mostrador, batimentos ao vivo e o histórico por dia. Pareia com o relógio, não muda configurações e não envia dados para a internet.
 
 ## Usar no iPhone
 
@@ -14,6 +14,7 @@ Esta primeira versão é um teste: mostra bateria, firmware, tamanho do mostrado
 ## Arquivos
 
 - `watch.js`: comunicação com o relógio, sem interface, para reaproveitar em outros sites.
+- `history.js`: decodifica o histórico (passos, batimentos, sono, oxigênio e estresse).
 - `index.html`: página de teste.
 
 Não guarde dados de saúde neste repositório: ele é público.
