@@ -80,7 +80,7 @@
     <button id="all">Não achou o relógio? Mostrar todos os aparelhos</button>
     <p id="mission" hidden></p>
     <button id="unlink" hidden>Parar de enviar para o Mission</button>
-    <button id="song">Testar nome da música no relógio</button>
+    <button id="song">Ligar o tocador do relógio</button>
     <button id="off" hidden>Desconectar</button>
     <button id="copy">Copiar registro técnico</button>
     <pre id="log"></pre>
@@ -88,7 +88,7 @@
 </main>
 <footer><div><p id="status" role="status"></p><button id="go">Atualizar</button></div></footer>
 <script type="module">
-import { Watch, asError } from './watch.js?v=8';
+import { Watch, asError } from './watch.js?v=9';
 import { byDay, dayKey } from './history.js?v=4';
 import { editor } from './mostrador.js?v=5';
 
@@ -316,26 +316,25 @@ async function sendFace(showAll) {
   busy = false; buttons();
 }
 
-/** Teste: de que jeito a tela de música mostra o nome? Repete os jeitos por 1 minuto, cada um com seu número. */
-async function testSong() {
+/** O tocador do relógio usa a ligação de áudio: confere, liga se precisar e espera o pareamento no iPhone. */
+async function player() {
   busy = true; buttons();
-  let awake;
   try {
-    awake = await navigator.wakeLock?.request('screen').catch(() => null);
     await ensure();
-    log(`mostra nome da música: ${watch.showsSong ?? 'não informado'}`);
-    const ways = [{ volume: true }, { volume: true, time: true }, { volume: true, time: true, main: true }];
-    for (let i = 0; i < 12 && on; i++) {
-      const n = i % ways.length + 1;
-      status(`Abra o tocador no relógio e aperte play e próxima. Faltam ${(12 - i) * 5} s`, 'ask');
-      log(`jeito ${n}`);
-      try { await watch.song(`TESTE ${n}`, ways[n - 1]); } catch (e) { log(`jeito ${n} falhou: ${asError(e).message}`); }
-      await new Promise((r) => setTimeout(r, 4500));
+    status('Conferindo o tocador…');
+    let a = await watch.audio();
+    log(`áudio: ${a.on ? 'ligado' : 'desligado'}, ${a.paired ? 'pareado' : 'não pareado'}`);
+    if (!a.on) { await watch.audioOn(); await new Promise((r) => setTimeout(r, 1500)); a = await watch.audio(); log(`áudio depois de ligar: ${a.on ? 'ligado' : 'desligado'}, ${a.paired ? 'pareado' : 'não pareado'}`); }
+    if (!a.on) throw new Error('o relógio não ligou o áudio');
+    for (let i = 0; !a.paired && i < 30; i++) {
+      status(`Falta um toque: em Ajustes > Bluetooth do iPhone, toque em “${a.name || 'QCY'}”. Depois volte aqui.`, 'ask');
+      await new Promise((r) => setTimeout(r, 3000));
+      if (!on) throw new Error('o relógio desconectou. Toque de novo no botão');
+      a = await watch.audio().catch(() => a);   // com o Bluefy em segundo plano pode falhar: tenta de novo
     }
-    if (!on) throw new Error('o relógio desconectou');
-    status('Fim do teste. Apareceu TESTE 1, 2 ou 3 no relógio?', 'ask');
+    log(`áudio no fim: ${a.paired ? 'pareado' : 'não pareado'}`);
+    status(a.paired ? 'Tocador ligado ao iPhone. Toque uma música e teste no relógio.' : 'O iPhone ainda não ligou o áudio do relógio.', a.paired ? 'ask' : 'bad');
   } catch (e) { failed(e); }
-  awake?.release();
   busy = false; buttons();
 }
 
@@ -390,7 +389,7 @@ $('t-health').onclick = () => show('health');
 $('t-face').onclick = () => show('face');
 $('go').onclick = () => act(false);
 $('all').onclick = () => act(true);
-$('song').onclick = testSong;
+$('song').onclick = player;
 $('off').onclick = () => watch.disconnect();
 live.onclick = measure;
 $('unlink').onclick = () => saveMission(null);

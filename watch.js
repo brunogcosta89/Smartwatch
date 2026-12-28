@@ -31,6 +31,9 @@ export function parse(f) {
       if (f[1] === 3) return { type: 'faceStatus', value: { code: f[2], from: f[3] << 8 | f[4] } };
       if (f[1] === 5 && f.length >= 7) return { type: 'faceSlot', value: (f[3] << 24 | f[4] << 16 | f[5] << 8 | f[6]) >>> 0 };
       return f[1] === 6 ? { type: 'faceSlotSet' } : null;
+    case 0x38: // áudio e chamadas: uma ligação Bluetooth separada, que o tocador do relógio usa
+      if (f[1] === 2) return { type: 'audioSet' };
+      return f[1] === 1 && f.length >= 30 ? { type: 'audio', value: { name: String.fromCharCode(...f.slice(2, 22)).replace(/[^\x20-\x7e]/g, '').trim(), on: f[28] === 1, paired: f[29] === 1 } } : null;
     default:
       return null;
   }
@@ -45,7 +48,7 @@ const tooBig = () => Object.assign(new Error('o mostrador ficou grande demais pa
 export const needsBind = (v) => v.length >= 15 && (v[v.length - 13] & 4) !== 0;
 
 export class Watch extends EventTarget {
-  #main; #extra; #max = 20; #device; needsBind = false; showsSong = null; #collect = null; #queue = Promise.resolve();
+  #main; #extra; #max = 20; #device; needsBind = false; #collect = null; #queue = Promise.resolve();
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   #log(text) { this.#emit('log', text); }
@@ -89,7 +92,7 @@ export class Watch extends EventTarget {
     try {
       const v = this.#bytes(await write.readValue());
       this.#log(`recursos ${ids.service.slice(4, 8)}: ${toHex(v)}`);
-      if (ids === MAIN) { this.needsBind = needsBind(v); this.showsSong = v.length === 20 ? (v[6] & 0x10) !== 0 : null; }
+      if (ids === MAIN) this.needsBind = needsBind(v);
       else if (v.length > 1) { const max = v[0] << 8 | v[1]; if (max >= 20 && max <= 512) this.#max = max; }
     } catch (e) {
       this.#log(`recursos ${ids.service.slice(4, 8)}: não lidos (${asError(e).message})`);
@@ -293,24 +296,19 @@ export class Watch extends EventTarget {
     finally { this.removeEventListener('faceStatus', listen); }
   }
 
-  /** Manda o que está tocando para a tela de música do relógio. how: jeitos ainda em teste (volume, tempo, canal principal). */
-  async song(text, { volume = false, time = false, main = false } = {}) {
-    if (!this.#extra) throw new Error('este relógio não abriu o canal de música');
-    // Corta em 52 bytes sem partir uma letra acentuada.
-    let name = new TextEncoder().encode(text), n = Math.min(name.length, 52);
-    while (n < name.length && (name[n] & 0xc0) === 0x80) n--;
-    name = name.subarray(0, n);
-    const quick = !!this.#extra.writeValueWithoutResponse && this.#extra.properties?.writeWithoutResponse !== false;
-    await this.#send(0xd1, 0x0c, 1);
-    if (volume) { await pause(50); await this.#send(0xd1, 0x0e, 100); await pause(50); await this.#send(0xd1, 0x0d, 50); await pause(50); }
-    for (const p of [[0x3a, 1, 1, 0xff, 50, ...(time ? [0, 0, 0, 200, 0, 0, 0, 30] : Array(8).fill(0xff))], [0x3a, 6, n, ...name], [0x3a, 0xfa]]) {
-      const data = Uint8Array.from(p);
-      if (main) { await this.#write(data); await pause(90); continue; }
-      this.#log(`> ${toHex(data)}`);
-      await this.#write(data, true, quick).catch((e) => { if (!quick) throw e; return this.#write(data, true); });
-      await pause(90);
-    }
+  /** Pedido pelo canal extra, esperando a resposta desse tipo. */
+  async #askExtra(type, ...bytes) {
+    const c = this.#extra;
+    if (!c) throw new Error('este relógio não abriu o canal de áudio');
+    const data = Uint8Array.from(bytes), reply = this.#wait(type, 8000), quick = !!c.writeValueWithoutResponse && c.properties?.writeWithoutResponse !== false;
+    this.#log(`> ${toHex(data)}`);
+    try { await this.#write(data, true, quick).catch((e) => { if (!quick) throw e; return this.#write(data, true); }); }
+    catch (e) { reply.stop(); throw e; }
+    return reply.promise;
   }
+  /** Estado da ligação de áudio: {name, on, paired}. */
+  audio() { return this.#askExtra('audio', 0x38, 1, 2, 0, ...crypto.getRandomValues(new Uint8Array(4))); }
+  audioOn() { return this.#askExtra('audioSet', 0x38, 2, 1); }
 
   startHeart() { return this.#send(0xe5, 0x11); }
   stopHeart() { return this.#send(0xe5, 0x00); }
