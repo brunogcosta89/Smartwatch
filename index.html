@@ -80,6 +80,7 @@
     <button id="all">Não achou o relógio? Mostrar todos os aparelhos</button>
     <p id="mission" hidden></p>
     <button id="unlink" hidden>Parar de enviar para o Mission</button>
+    <button id="song">Testar nome da música no relógio</button>
     <button id="off" hidden>Desconectar</button>
     <button id="copy">Copiar registro técnico</button>
     <pre id="log"></pre>
@@ -87,7 +88,7 @@
 </main>
 <footer><div><p id="status" role="status"></p><button id="go">Atualizar</button></div></footer>
 <script type="module">
-import { Watch, asError } from './watch.js?v=6';
+import { Watch, asError } from './watch.js?v=7';
 import { byDay, dayKey } from './history.js?v=4';
 import { editor } from './mostrador.js?v=5';
 
@@ -222,7 +223,7 @@ function lastRead() {
   return `Atualizado ${dayKey(d) === today() ? 'hoje' : d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })} às ${hm(d)}`;
 }
 function buttons() {
-  $('go').disabled = $('all').disabled = busy || measuring || !navigator.bluetooth;
+  $('go').disabled = $('all').disabled = $('song').disabled = busy || measuring || !navigator.bluetooth;
   $('go').textContent = busy ? 'Aguarde…' : tab === 'face' ? 'Enviar' : store.at ? 'Atualizar' : 'Conectar';
   $('off').hidden = !on; $('all').hidden = on;
   live.disabled = !on || busy; live.textContent = measuring ? 'Parar' : on ? 'Medir agora' : 'Medir agora (atualize primeiro)';
@@ -315,6 +316,18 @@ async function sendFace(showAll) {
   busy = false; buttons();
 }
 
+/** Teste: o relógio sabe mostrar o nome da música? */
+async function testSong() {
+  busy = true; buttons();
+  try {
+    await ensure();
+    log(`mostra nome da música: ${watch.showsSong ?? 'não informado'}`);
+    await watch.song('TESTE - Nome da Música');
+    status('Enviado. Abra a tela de música no relógio: apareceu “TESTE”?', 'ask');
+  } catch (e) { failed(e); }
+  busy = false; buttons();
+}
+
 /** Um toque faz tudo: conecta, pareia se precisar e lê o histórico. */
 async function update(showAll) {
   busy = true; buttons();
@@ -366,6 +379,7 @@ $('t-health').onclick = () => show('health');
 $('t-face').onclick = () => show('face');
 $('go').onclick = () => act(false);
 $('all').onclick = () => act(true);
+$('song').onclick = testSong;
 $('off').onclick = () => watch.disconnect();
 live.onclick = measure;
 $('unlink').onclick = () => saveMission(null);

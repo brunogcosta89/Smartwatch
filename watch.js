@@ -45,7 +45,7 @@ const tooBig = () => Object.assign(new Error('o mostrador ficou grande demais pa
 export const needsBind = (v) => v.length >= 15 && (v[v.length - 13] & 4) !== 0;
 
 export class Watch extends EventTarget {
-  #main; #extra; #max = 20; #device; needsBind = false; #collect = null; #queue = Promise.resolve();
+  #main; #extra; #max = 20; #device; needsBind = false; showsSong = null; #collect = null; #queue = Promise.resolve();
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   #log(text) { this.#emit('log', text); }
@@ -89,7 +89,7 @@ export class Watch extends EventTarget {
     try {
       const v = this.#bytes(await write.readValue());
       this.#log(`recursos ${ids.service.slice(4, 8)}: ${toHex(v)}`);
-      if (ids === MAIN) this.needsBind = needsBind(v);
+      if (ids === MAIN) { this.needsBind = needsBind(v); this.showsSong = v.length === 20 ? (v[6] & 0x10) !== 0 : null; }
       else if (v.length > 1) { const max = v[0] << 8 | v[1]; if (max >= 20 && max <= 512) this.#max = max; }
     } catch (e) {
       this.#log(`recursos ${ids.service.slice(4, 8)}: não lidos (${asError(e).message})`);
@@ -291,6 +291,22 @@ export class Watch extends EventTarget {
       }
     } catch (e) { if (!answered) e.refused = true; throw e; }
     finally { this.removeEventListener('faceStatus', listen); }
+  }
+
+  /** Manda o que está tocando para a tela de música do relógio. */
+  async song(text) {
+    if (!this.#extra) throw new Error('este relógio não abriu o canal de música');
+    // Corta em 52 bytes sem partir uma letra acentuada.
+    let name = new TextEncoder().encode(text), n = Math.min(name.length, 52);
+    while (n < name.length && (name[n] & 0xc0) === 0x80) n--;
+    name = name.subarray(0, n);
+    const quick = !!this.#extra.writeValueWithoutResponse && this.#extra.properties?.writeWithoutResponse !== false;
+    await this.#send(0xd1, 0x0c, 1);
+    for (const p of [[0x3a, 1, 1, 0xff, 50, ...Array(8).fill(0xff)], [0x3a, 6, n, ...name], [0x3a, 0xfa]]) {
+      const data = Uint8Array.from(p);
+      this.#log(`> ${toHex(data)}`);
+      await this.#write(data, true, quick).catch((e) => { if (!quick) throw e; return this.#write(data, true); });
+    }
   }
 
   startHeart() { return this.#send(0xe5, 0x11); }
