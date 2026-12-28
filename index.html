@@ -50,6 +50,7 @@
 <body>
 <main>
   <header><button id="prev" aria-label="Dia anterior">‹</button><h1 id="day"></h1><button id="next" aria-label="Dia seguinte">›</button></header>
+  <section id="c-link" hidden><h2 style="--c:var(--steps)">Enviar para o Mission?</h2><p class="none">Os resumos de cada dia vão para <b id="host"></b> sempre que você atualizar.</p><button id="link" class="live">Ligar</button></section>
   <section id="c-steps" style="--c:var(--steps)"></section>
   <section id="c-week" style="--c:var(--steps)"></section>
   <section id="c-sleep" style="--c:var(--sleep)"></section>
@@ -60,6 +61,8 @@
     <summary>Mais</summary>
     <p id="info"></p>
     <button id="all">Não achou o relógio? Mostrar todos os aparelhos</button>
+    <p id="mission" hidden></p>
+    <button id="unlink" hidden>Parar de enviar para o Mission</button>
     <button id="off" hidden>Desconectar</button>
     <button id="copy">Copiar registro técnico</button>
     <pre id="log"></pre>
@@ -208,6 +211,47 @@ function buttons() {
   $('info').textContent = [info.battery && `Bateria ${info.battery}%`, info.version && `Firmware ${info.version}`, info.face && `Mostrador ${info.face.width} × ${info.face.height}`].filter(Boolean).join(' · ');
 }
 
+/* ---- Mission: manda o resumo dos dias para o painel do Bruno ---- */
+let mission = null;   // {url, key, sent}
+try { mission = JSON.parse(localStorage.getItem('mission')); } catch {}
+function saveMission(m) { mission = m; try { m ? localStorage.setItem('mission', JSON.stringify(m)) : localStorage.removeItem('mission'); } catch {} showMission(); }
+function showMission(text) {
+  $('unlink').hidden = $('mission').hidden = !mission;
+  $('mission').textContent = text ?? (mission?.sent ? `Mission: enviado às ${hm(new Date(mission.sent))} de ${new Date(mission.sent).toLocaleDateString('pt-BR')}` : 'Mission: ligado, nada enviado ainda');
+}
+/** Devolve true se enviou, null se não está ligado. Reenvia 60 dias: o que falhou com o Mac desligado vai na próxima. */
+async function send() {
+  if (!mission || !days.length) return null;
+  const list = days.slice(0, 60).map((d) => {
+    const out = { ...d };
+    for (const k of ['heart', 'oxygen', 'stress']) if (d[k]) out[k] = { ...d[k], n: data[k].filter((r) => dayKey(r.at) === d.day).length };
+    return out;
+  });
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000);
+  try {
+    const r = await fetch(mission.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mission.key}` }, body: JSON.stringify({ days: list }), signal: stop.signal });
+    if (!r.ok) throw new Error(r.status === 401 ? 'o link não vale mais, copie outro no Mission' : `erro ${r.status}`);
+    saveMission({ ...mission, sent: Date.now() });
+    return true;
+  } catch (e) {
+    const why = /link/.test(e.message) ? e.message : 'o Mac está ligado e com internet?';
+    log(`mission: ${e.message}`); showMission(`Mission: não enviou (${why})`);
+    return false;
+  } finally { clearTimeout(t); }
+}
+function offerLink() {
+  const p = new URLSearchParams(location.hash.slice(1)), url = p.get('mission'), key = p.get('chave');
+  if (!url || !key) return;
+  history.replaceState(null, '', location.pathname);
+  if (!URL.canParse(url) || !(url.startsWith('https://') || new URL(url).hostname === '127.0.0.1')) return;
+  $('host').textContent = new URL(url).hostname; $('c-link').hidden = false;
+  $('link').onclick = async () => {
+    $('c-link').hidden = true; saveMission({ url, key });
+    const ok = await send();
+    status(ok ? 'Pronto: dados enviados ao Mission' : ok === null ? 'Ligado. Agora toque no botão para ler o relógio' : 'Ligado, mas o envio falhou. Tento de novo na próxima leitura', ok === false ? 'bad' : '');
+  };
+}
+
 /** Um toque faz tudo: conecta, pareia se precisar e lê o histórico. */
 async function update(showAll) {
   busy = true; buttons();
@@ -236,6 +280,7 @@ async function update(showAll) {
     else if (failed.length) status(`Não consegui ler: ${failed.join(', ')}`, 'bad');
     else if (!saved) status('Li os dados, mas não consegui guardar neste aparelho', 'bad');
     else status(lastRead());
+    if (Object.keys(history).length && await send() === false && on && !failed.length && saved) status(`${lastRead()}, mas não enviei ao Mission`, 'bad');
   } catch (e) {
     log(`erro: ${e.name}: ${e.message}`);
     status(e.name === 'NotFoundError' ? 'Relógio não encontrado. Feche o app da QCY e acenda a tela do relógio.' : `Não conectou: ${e.message}`, 'bad');
@@ -263,6 +308,7 @@ $('go').onclick = () => update(false);
 $('all').onclick = () => update(true);
 $('off').onclick = () => watch.disconnect();
 live.onclick = measure;
+$('unlink').onclick = () => saveMission(null);
 $('prev').onclick = () => go(shift(day, -1));
 $('next').onclick = () => go(shift(day, 1));
 $('copy').onclick = async () => {
@@ -270,7 +316,9 @@ $('copy').onclick = async () => {
   catch { getSelection().selectAllChildren($('log')); $('copy').textContent = 'Texto selecionado: toque em Copiar'; }
 };
 status(navigator.bluetooth ? lastRead() : 'Abra esta página no Bluefy para ler o relógio');
-buttons(); draw();
+buttons(); draw(); showMission(); offerLink();
+addEventListener('hashchange', offerLink);
+if (mission && store.at > (mission.sent ?? 0)) send();   // ficou algo sem enviar
 </script>
 </body>
 </html>

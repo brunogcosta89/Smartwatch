@@ -2,7 +2,7 @@
 
 Lê dados do **QCY Watch GT** por Bluetooth, direto do navegador, sem o app da QCY.
 
-Mostra passos, sono, batimentos, oxigênio e estresse por dia, com gráficos. Um botão conecta, pareia e lê tudo. Os dados ficam guardados só no navegador do celular (até 120 dias); nada vai para a internet e as configurações do relógio não mudam.
+Mostra passos, sono, batimentos, oxigênio e estresse por dia, com gráficos. Um botão conecta, pareia e lê tudo. Os dados ficam guardados no navegador do celular (até 120 dias). Só saem dele se você ligar a página ao seu painel, pelo link que o painel gera; as configurações do relógio não mudam.
 
 ## Usar no iPhone
 
