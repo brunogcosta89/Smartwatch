@@ -88,7 +88,7 @@
 </main>
 <footer><div><p id="status" role="status"></p><button id="go">Atualizar</button></div></footer>
 <script type="module">
-import { Watch, asError } from './watch.js?v=7';
+import { Watch, asError } from './watch.js?v=8';
 import { byDay, dayKey } from './history.js?v=4';
 import { editor } from './mostrador.js?v=5';
 
@@ -316,15 +316,26 @@ async function sendFace(showAll) {
   busy = false; buttons();
 }
 
-/** Teste: o relógio sabe mostrar o nome da música? */
+/** Teste: de que jeito a tela de música mostra o nome? Repete os jeitos por 1 minuto, cada um com seu número. */
 async function testSong() {
   busy = true; buttons();
+  let awake;
   try {
+    awake = await navigator.wakeLock?.request('screen').catch(() => null);
     await ensure();
     log(`mostra nome da música: ${watch.showsSong ?? 'não informado'}`);
-    await watch.song('TESTE - Nome da Música');
-    status('Enviado. Abra a tela de música no relógio: apareceu “TESTE”?', 'ask');
+    const ways = [{ volume: true }, { volume: true, time: true }, { volume: true, time: true, main: true }];
+    for (let i = 0; i < 12 && on; i++) {
+      const n = i % ways.length + 1;
+      status(`Abra o tocador no relógio e aperte play e próxima. Faltam ${(12 - i) * 5} s`, 'ask');
+      log(`jeito ${n}`);
+      try { await watch.song(`TESTE ${n}`, ways[n - 1]); } catch (e) { log(`jeito ${n} falhou: ${asError(e).message}`); }
+      await new Promise((r) => setTimeout(r, 4500));
+    }
+    if (!on) throw new Error('o relógio desconectou');
+    status('Fim do teste. Apareceu TESTE 1, 2 ou 3 no relógio?', 'ask');
   } catch (e) { failed(e); }
+  awake?.release();
   busy = false; buttons();
 }
 

@@ -78,4 +78,10 @@ for (const only of ['', 'quick', 'slow']) {
   await w4.song('a'.repeat(51) + 'ção');                                                           // o "ç" não cabe inteiro
   assert.deepEqual(sim.songs, [[0x3a, 1, 1, 255, 50, ...Array(8).fill(255)], [0x3a, 6, 51, ...Array(51).fill(97)], [0x3a, 0xfa]]);
 }
+const s5 = fake({ only: 'quick' }), w5 = new Watch(); await w5.connect();
+await w5.song('oi', { volume: true, time: true });
+assert.deepEqual(s5.log.slice(-3), ['d10c01', 'd10e64', 'd10d32']);
+assert.deepEqual(s5.songs[0], [0x3a, 1, 1, 255, 50, 0, 0, 0, 200, 0, 0, 0, 30]);
+await w5.song('oi', { main: true });
+assert.deepEqual(s5.log.slice(-2), ['3a06026f69', '3afa']);
 console.log('ok');

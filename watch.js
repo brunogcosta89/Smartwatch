@@ -293,8 +293,8 @@ export class Watch extends EventTarget {
     finally { this.removeEventListener('faceStatus', listen); }
   }
 
-  /** Manda o que está tocando para a tela de música do relógio. */
-  async song(text) {
+  /** Manda o que está tocando para a tela de música do relógio. how: jeitos ainda em teste (volume, tempo, canal principal). */
+  async song(text, { volume = false, time = false, main = false } = {}) {
     if (!this.#extra) throw new Error('este relógio não abriu o canal de música');
     // Corta em 52 bytes sem partir uma letra acentuada.
     let name = new TextEncoder().encode(text), n = Math.min(name.length, 52);
@@ -302,10 +302,13 @@ export class Watch extends EventTarget {
     name = name.subarray(0, n);
     const quick = !!this.#extra.writeValueWithoutResponse && this.#extra.properties?.writeWithoutResponse !== false;
     await this.#send(0xd1, 0x0c, 1);
-    for (const p of [[0x3a, 1, 1, 0xff, 50, ...Array(8).fill(0xff)], [0x3a, 6, n, ...name], [0x3a, 0xfa]]) {
+    if (volume) { await pause(50); await this.#send(0xd1, 0x0e, 100); await pause(50); await this.#send(0xd1, 0x0d, 50); await pause(50); }
+    for (const p of [[0x3a, 1, 1, 0xff, 50, ...(time ? [0, 0, 0, 200, 0, 0, 0, 30] : Array(8).fill(0xff))], [0x3a, 6, n, ...name], [0x3a, 0xfa]]) {
       const data = Uint8Array.from(p);
+      if (main) { await this.#write(data); await pause(90); continue; }
       this.#log(`> ${toHex(data)}`);
       await this.#write(data, true, quick).catch((e) => { if (!quick) throw e; return this.#write(data, true); });
+      await pause(90);
     }
   }
 
