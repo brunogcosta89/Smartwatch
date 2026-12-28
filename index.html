@@ -33,11 +33,12 @@
 <body>
 <main>
   <h1>Teste do relógio</h1>
-  <p class="soft">Feche o app da QCY antes de conectar. Nada é enviado para a internet.</p>
+  <p class="soft">Sincronize e feche o app da QCY antes de conectar. Nada é enviado para a internet.</p>
   <p id="status" role="status">Desconectado</p>
 
   <button id="connect" class="main">Conectar</button>
   <button id="all">Não achou? Mostrar todos os aparelhos</button>
+  <button id="pair" class="main" hidden>Parear</button>
   <button id="off" hidden>Desconectar</button>
 
   <dl>
@@ -55,7 +56,7 @@
   </details>
 </main>
 <script type="module">
-import { Watch } from './watch.js';
+import { Watch } from './watch.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const watch = new Watch();
@@ -66,12 +67,48 @@ function log(text) { $('log').textContent += `${new Date().toLocaleTimeString('p
 function connected(on) {
   $('connect').hidden = $('all').hidden = on;
   $('off').hidden = !on;
-  $('measure').disabled = !on;
+  $('measure').disabled = true;
+  $('pair').hidden = true;
 }
 function setMeasuring(on) {
   measuring = on;
   clearTimeout(timer);
   $('measure').textContent = on ? 'Parar medição' : 'Medir batimentos';
+}
+
+const savedId = () => Number(localStorage.getItem('watchId')) || 0;
+
+async function readAll() {
+  status('Lendo…');
+  const reads = {
+    battery: async () => `${await watch.battery()}%`,
+    version: () => watch.version(),
+    face: async () => { const { width, height } = await watch.face(); return `${width} × ${height} px`; },
+  };
+  let failed = 0;
+  for (const [id, read] of Object.entries(reads)) {
+    try { $(id).textContent = await read(); }
+    catch (e) { failed++; $(id).textContent = 'sem resposta'; log(`${id}: ${e.message}`); }
+  }
+  if ($('off').hidden) return;
+  $('measure').disabled = false;
+  status(failed ? 'Conectado, mas o relógio não respondeu a tudo. Copie o registro técnico.' : 'Conectado', failed > 0);
+}
+
+async function pair() {
+  $('pair').hidden = true;
+  const id = savedId() || 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 1000000000;
+  status('Pareando…');
+  try {
+    await watch.bind(id, () => status('Olhe o relógio e toque no ✓ para aceitar.'));
+    localStorage.setItem('watchId', id);
+    log('pareado');
+    await readAll();
+  } catch (e) {
+    log(`pareamento: ${e.message}`);
+    status(`Não pareou: ${e.message}.`, true);
+    $('pair').hidden = $('off').hidden;
+  }
 }
 
 async function connect(showAll) {
@@ -80,17 +117,9 @@ async function connect(showAll) {
   try {
     await watch.connect(showAll);
     connected(true);
-    let failed = 0;
-    const reads = {
-      battery: async () => `${await watch.battery()}%`,
-      version: () => watch.version(),
-      face: async () => { const { width, height } = await watch.face(); return `${width} × ${height} px`; },
-    };
-    for (const [id, read] of Object.entries(reads)) {
-      try { $(id).textContent = await read(); }
-      catch (e) { failed++; $(id).textContent = 'sem resposta'; log(`${id}: ${e.message}`); }
-    }
-    if (!$('off').hidden) status(failed ? 'Conectado, mas o relógio não respondeu a tudo. Copie o registro técnico.' : 'Conectado', failed > 0);
+    if (!watch.needsBind) await readAll();
+    else if (savedId()) await pair();
+    else { $('pair').hidden = false; status('Conectado. Agora toque em Parear.'); }
   } catch (e) {
     log(`erro: ${e.name}: ${e.message}`);
     status(e.name === 'NotFoundError' ? 'Nenhum relógio escolhido.' : `Não conectou: ${e.message}`, true);
@@ -115,10 +144,11 @@ watch.addEventListener('log', (e) => log(e.detail));
 watch.addEventListener('heart', (e) => { $('heart').textContent = `${e.detail} bpm`; });
 watch.addEventListener('heartFailed', () => { setMeasuring(false); $('heart').textContent = 'sem leitura (relógio no pulso?)'; });
 watch.addEventListener('heartStopped', () => { setMeasuring(false); if ($('heart').textContent === 'medindo…') $('heart').textContent = 'sem leitura'; });
-watch.addEventListener('disconnected', () => { setMeasuring(false); connected(false); status('Desconectado'); });
+watch.addEventListener('disconnected', () => { setMeasuring(false); const before = $('status').textContent; connected(false); if (!before.startsWith('Não pareou')) status('Desconectado'); });
 
 $('connect').onclick = () => connect(false);
 $('all').onclick = () => connect(true);
+$('pair').onclick = pair;
 $('off').onclick = () => watch.disconnect();
 $('measure').onclick = measure;
 $('copy').onclick = async () => {

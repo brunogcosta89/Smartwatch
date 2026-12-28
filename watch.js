@@ -1,5 +1,5 @@
 // Comunicação com o QCY Watch GT por Web Bluetooth.
-// Este módulo só lê dados: não pareia, não acerta a hora e não muda configurações.
+// Pareia e lê dados. Não acerta a hora nem muda configurações.
 
 const uuid = (s) => `0000${s}-0000-1000-8000-00805f9b34fb`;
 const MAIN = { service: uuid('55ff'), write: uuid('33f1'), notify: uuid('33f2') };
@@ -20,6 +20,8 @@ export function parse(f) {
       if (f[1] === 0 && f.length === 2) return { type: 'heartStopped' };
       if (f.length > 3 && f[3] >= 30 && f[3] < 250) return { type: 'heart', value: f[3] };
       return null;
+    case 0x33: // pareamento: 1 e 2 aceito, 3 e 4 aguardando o toque no relógio, 5 recusado
+      return f[1] === 4 && f.length > 2 ? { type: 'bind', value: f[2] } : null;
     case 0x26: // dados do mostrador: largura e altura em pixels
       return f[1] === 1 && f.length >= 15 ? { type: 'face', value: { width: f[6] << 8 | f[7], height: f[8] << 8 | f[9] } } : null;
     default:
@@ -27,8 +29,11 @@ export function parse(f) {
   }
 }
 
+/** A lista de recursos diz se o relógio só responde depois de pareado. */
+export const needsBind = (v) => v.length >= 15 && (v[v.length - 13] & 4) !== 0;
+
 export class Watch extends EventTarget {
-  #main; #device; #queue = Promise.resolve();
+  #main; #device; needsBind = false; #queue = Promise.resolve();
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   #log(text) { this.#emit('log', text); }
@@ -36,6 +41,7 @@ export class Watch extends EventTarget {
   /** showAll lista qualquer aparelho, para o caso de o relógio anunciar outro nome. */
   async connect(showAll = false) {
     const optionalServices = [MAIN.service, EXTRA.service];
+    this.needsBind = false;
     this.#device = await navigator.bluetooth.requestDevice(showAll
       ? { acceptAllDevices: true, optionalServices }
       : { filters: [{ namePrefix: 'QCY' }], optionalServices });
@@ -69,7 +75,9 @@ export class Watch extends EventTarget {
     await notify.startNotifications();
     const write = await service.getCharacteristic(ids.write);
     try {
-      this.#log(`recursos ${ids.service.slice(4, 8)}: ${toHex(this.#bytes(await write.readValue()))}`);
+      const v = this.#bytes(await write.readValue());
+      this.#log(`recursos ${ids.service.slice(4, 8)}: ${toHex(v)}`);
+      if (ids === MAIN) this.needsBind = needsBind(v);
     } catch (e) {
       this.#log(`recursos ${ids.service.slice(4, 8)}: não lidos (${e.message})`);
     }
@@ -108,6 +116,35 @@ export class Watch extends EventTarget {
       const timer = setTimeout(() => done(reject, new Error('o relógio não respondeu')), 5000);
       this.addEventListener(type, on);
       this.#send(...bytes).catch((e) => done(reject, e));
+    });
+  }
+
+  /**
+   * Apresenta este navegador ao relógio. id: número de 32 bits, sempre o mesmo.
+   * onAsk é chamado quando o relógio pede confirmação na tela.
+   */
+  bind(id, onAsk) {
+    return new Promise((resolve, reject) => {
+      const done = (fn, v) => {
+        clearTimeout(timer);
+        this.removeEventListener('bind', on);
+        this.removeEventListener('disconnected', lost);
+        fn(v);
+      };
+      const on = (e) => {
+        if (e.detail === 1 || e.detail === 2) done(resolve);
+        else if (e.detail === 5) done(reject, new Error('o pareamento foi recusado no relógio'));
+        else if (e.detail === 3 || e.detail === 4) {
+          clearTimeout(timer);
+          timer = setTimeout(() => done(reject, new Error('ninguém confirmou no relógio')), 60000);
+          onAsk();
+        }
+      };
+      const lost = () => done(reject, new Error('o relógio desconectou antes de parear'));
+      let timer = setTimeout(() => done(reject, new Error('o relógio não respondeu ao pareamento')), 10000);
+      this.addEventListener('bind', on);
+      this.addEventListener('disconnected', lost);
+      this.#send(0x33, 0x02, id >>> 24, id >>> 16 & 255, id >>> 8 & 255, id & 255).catch((e) => done(reject, e));
     });
   }
 

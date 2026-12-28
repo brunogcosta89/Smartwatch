@@ -2,14 +2,14 @@
 
 Lê dados do **QCY Watch GT** por Bluetooth, direto do navegador, sem o app da QCY.
 
-Esta primeira versão é um teste: mostra bateria, firmware, tamanho do mostrador e batimentos ao vivo. Não muda nada no relógio e não envia dados para a internet.
+Esta primeira versão é um teste: mostra bateria, firmware, tamanho do mostrador e batimentos ao vivo. Pareia com o relógio, não muda configurações e não envia dados para a internet.
 
 ## Usar no iPhone
 
 1. Publique o repositório no GitHub Pages (Settings > Pages > Deploy from a branch).
 2. Instale o app gratuito [Bluefy](https://apps.apple.com/app/id1492822055). O Safari não acessa Bluetooth.
 3. Feche o app da QCY e abra o endereço da página no Bluefy.
-4. Toque em **Conectar** e escolha o relógio.
+4. Toque em **Conectar**, escolha o relógio, toque em **Parear** e aceite na tela dele.
 
 ## Arquivos
 
