@@ -44,11 +44,27 @@
   footer > div { max-width:528px; margin:auto; }
   #status { margin:0 0 8px; min-height:1.4em; text-align:center; font-size:14px; color:var(--soft); }
   #status.bad { color:var(--bad); } #status.ask { color:var(--text); font-size:18px; font-weight:700; }
+  .tabs { display:flex; gap:4px; padding:4px; margin-bottom:12px; border-radius:14px; background:var(--card); }
+  .tabs button { flex:1; border-radius:10px; font-weight:600; color:var(--soft); } .tabs [aria-selected=true] { background:var(--bg); color:var(--text); }
+  h3 { margin:0 0 12px; font-size:15px; }
+  #stagebox { position:sticky; top:0; z-index:1; margin:0 -16px; padding:8px 16px; background:var(--bg); }
+  #stage { display:block; width:min(280px,72vw); margin:auto; border:6px solid #2b2b2e; background:#000; touch-action:none; cursor:grab; }
+  .hint { margin:4px 0 14px; text-align:center; font-size:14px; color:var(--soft); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips button { padding:0 16px; border:1px solid var(--axis); border-radius:22px; } .chips [aria-pressed=true] { background:var(--text); border-color:var(--text); color:var(--bg); font-weight:600; }
+  .field { display:flex; align-items:center; gap:16px; min-height:48px; margin-top:4px; } .field span { flex:0 0 92px; color:var(--soft); }
+  .field input,.field select { flex:1; min-width:0; min-height:40px; font:inherit; color:inherit; accent-color:var(--steps); } .field input[type=text],.field select { padding:0 12px; border:1px solid var(--axis); border-radius:10px; background:var(--bg); }
+  .field input[type=color] { padding:0; border:0; background:none; }
+  .link { min-height:32px; padding:0; color:var(--bad); }
+  .faces { display:flex; gap:12px; overflow-x:auto; padding-bottom:4px; } .faces button { flex:none; font-size:13px; color:var(--soft); } .faces canvas,.faces img { display:block; width:84px; height:84px; margin-bottom:6px; background:#000; }
   #go { width:100%; min-height:54px; border-radius:16px; background:var(--text); color:var(--bg); font-weight:700; font-size:17px; }
 </style>
 </head>
 <body>
 <main>
+  <div class="tabs" role="tablist"><button role="tab" id="t-health" aria-controls="health" aria-selected="true">Saúde</button><button role="tab" id="t-face" aria-controls="face" aria-selected="false">Mostrador</button></div>
+  <div id="face" role="tabpanel" aria-labelledby="t-face" hidden></div>
+  <div id="health" role="tabpanel" aria-labelledby="t-health">
   <header><button id="prev" aria-label="Dia anterior">‹</button><h1 id="day"></h1><button id="next" aria-label="Dia seguinte">›</button></header>
   <section id="c-link" hidden><h2 style="--c:var(--steps)">Enviar para o Mission?</h2><p class="none">Os resumos de cada dia vão para <b id="host"></b> sempre que você atualizar.</p><button id="link" class="live">Ligar</button></section>
   <section id="c-steps" style="--c:var(--steps)"></section>
@@ -57,6 +73,7 @@
   <section id="c-heart" style="--c:var(--heart)"></section>
   <section id="c-oxygen" style="--c:var(--oxygen)"></section>
   <section id="c-stress" style="--c:var(--stress)"></section>
+  </div>
   <details>
     <summary>Mais</summary>
     <p id="info"></p>
@@ -70,8 +87,9 @@
 </main>
 <footer><div><p id="status" role="status"></p><button id="go">Atualizar</button></div></footer>
 <script type="module">
-import { Watch } from './watch.js?v=3';
-import { byDay, dayKey } from './history.js?v=3';
+import { Watch } from './watch.js?v=4';
+import { byDay, dayKey } from './history.js?v=4';
+import { editor } from './mostrador.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const num = (v) => v.toLocaleString('pt-BR');
@@ -193,7 +211,7 @@ function go(key) { day = key; draw(); }
 
 /* ---- Relógio ---- */
 const watch = new Watch(), live = document.createElement('button'), info = {};
-let on = false, busy = false, measuring = false, timer;
+let on = false, busy = false, measuring = false, timer, tab = 'health';
 live.className = 'live'; live.textContent = 'Medir agora';
 
 function status(text, cls = '') { $('status').textContent = text; $('status').className = cls; }
@@ -205,7 +223,7 @@ function lastRead() {
 }
 function buttons() {
   $('go').disabled = $('all').disabled = busy || measuring || !navigator.bluetooth;
-  $('go').textContent = busy ? 'Aguarde…' : store.at ? 'Atualizar' : 'Conectar';
+  $('go').textContent = busy ? 'Aguarde…' : tab === 'face' ? 'Enviar para o relógio' : store.at ? 'Atualizar' : 'Conectar';
   $('off').hidden = !on; $('all').hidden = on;
   live.disabled = !on || busy; live.textContent = measuring ? 'Parar' : on ? 'Medir agora' : 'Medir agora (atualize primeiro)';
   $('info').textContent = [info.battery && `Bateria ${info.battery}%`, info.version && `Firmware ${info.version}`, info.face && `Mostrador ${info.face.width} × ${info.face.height}`].filter(Boolean).join(' · ');
@@ -221,7 +239,7 @@ function showMission(text) {
 }
 /** Devolve true se enviou, null se não está ligado. Reenvia 60 dias: o que falhou com o Mac desligado vai na próxima. */
 async function send() {
-  if (!mission || !days.length) return null;
+  if (!mission || !(days.length || mission.face)) return null;
   const list = days.slice(0, 60).map((d) => {
     const out = { ...d };
     for (const k of ['heart', 'oxygen', 'stress']) if (d[k]) out[k] = { ...d[k], n: data[k].filter((r) => dayKey(r.at) === d.day).length };
@@ -229,9 +247,9 @@ async function send() {
   });
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000);
   try {
-    const r = await fetch(mission.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mission.key}` }, body: JSON.stringify({ days: list }), signal: stop.signal });
+    const r = await fetch(mission.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mission.key}` }, body: JSON.stringify({ days: list, face: mission.face }), signal: stop.signal });
     if (!r.ok) throw new Error(r.status === 401 ? 'o link não vale mais, copie outro no Mission' : `erro ${r.status}`);
-    saveMission({ ...mission, sent: Date.now() });
+    saveMission({ url: mission.url, key: mission.key, sent: Date.now() });   // a imagem do mostrador só vai uma vez
     return true;
   } catch (e) {
     const why = /link/.test(e.message) ? e.message : 'o Mac está ligado e com internet?';
@@ -252,38 +270,65 @@ function offerLink() {
   };
 }
 
+async function ensure(showAll) {
+  if (on) return;
+  status('Escolha o relógio na lista');
+  await watch.connect(showAll);
+  on = true;
+  if (watch.needsBind) {
+    const id = Number(localStorage.getItem('watchId')) || 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 1000000000;
+    status('Conectando…');
+    await watch.bind(id, () => status('Toque no ✓ no relógio', 'ask'));
+    localStorage.setItem('watchId', id);
+  }
+  for (const k of ['battery', 'version', 'face']) try { info[k] = await watch[k](); } catch (e) { log(`${k}: ${e.message}`); }
+  if (info.face) faces.setScreen(info.face);
+  try { await watch.setTime(); } catch (e) { log(`hora: ${e.message}`); }
+}
+function failed(e) {
+  log(`erro: ${e.name}: ${e.message}`);
+  status(e.name === 'NotFoundError' ? 'Relógio não encontrado. Feche o app da QCY e acenda a tela do relógio.' : `Não deu certo: ${e.message}`, 'bad');
+}
+
+/** Monta o mostrador da tela e grava no relógio. */
+async function sendFace(showAll) {
+  busy = true; buttons();
+  let awake;
+  try {
+    awake = await navigator.wakeLock?.request('screen').catch(() => null);   // tela apagada interrompe o envio
+    await ensure(showAll);
+    if (!info.face) throw new Error('o relógio não informou o tamanho da tela');
+    status('Preparando o mostrador…');
+    await new Promise((r) => setTimeout(r, 30));   // deixa o aviso aparecer antes da conta pesada
+    const { id, bytes } = faces.file();
+    await watch.sendFace(bytes, info.face, (p) => status(`Enviando: ${p}%. Deixe o relógio perto.`));
+    status('Pronto! Mostrador no relógio.', 'ask');
+    if (mission) { saveMission({ ...mission, face: faces.sent(id) }); await send(); } else faces.sent(id);
+  } catch (e) { failed(e); }
+  awake?.release();
+  busy = false; buttons();
+}
+
 /** Um toque faz tudo: conecta, pareia se precisar e lê o histórico. */
 async function update(showAll) {
   busy = true; buttons();
   try {
-    if (!on) {
-      status('Escolha o relógio na lista');
-      await watch.connect(showAll);
-      on = true;
-      if (watch.needsBind) {
-        const id = Number(localStorage.getItem('watchId')) || 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 1000000000;
-        status('Conectando…');
-        await watch.bind(id, () => status('Toque no ✓ no relógio', 'ask'));
-        localStorage.setItem('watchId', id);
-      }
-      for (const k of ['battery', 'version', 'face']) try { info[k] = await watch[k](); } catch (e) { log(`${k}: ${e.message}`); }
-    }
-    const history = {}, failed = [];
+    await ensure(showAll);
+    const history = {}, missed = [];
     for (const [kind, name] of Object.entries(NAMES)) {
       if (!on) break;
       status(`Lendo ${name}…`);
-      try { history[kind] = await watch.history(kind); } catch (e) { failed.push(name); log(`${name}: ${e.message}`); }
+      try { history[kind] = await watch.history(kind); } catch (e) { missed.push(name); log(`${name}: ${e.message}`); }
     }
     let saved = true;
     if (Object.keys(history).length) { saved = merge(history); data = load(); days = byDay(data); day = today(); }
     if (!on) status('O relógio desconectou no meio da leitura. Tente de novo.', 'bad');
-    else if (failed.length) status(`Não consegui ler: ${failed.join(', ')}`, 'bad');
+    else if (missed.length) status(`Não consegui ler: ${missed.join(', ')}`, 'bad');
     else if (!saved) status('Li os dados, mas não consegui guardar neste aparelho', 'bad');
     else status(lastRead());
-    if (Object.keys(history).length && await send() === false && on && !failed.length && saved) status(`${lastRead()}, mas não enviei ao Mission`, 'bad');
+    if (Object.keys(history).length && await send() === false && on && !missed.length && saved) status(`${lastRead()}, mas não enviei ao Mission`, 'bad');
   } catch (e) {
-    log(`erro: ${e.name}: ${e.message}`);
-    status(e.name === 'NotFoundError' ? 'Relógio não encontrado. Feche o app da QCY e acenda a tela do relógio.' : `Não conectou: ${e.message}`, 'bad');
+    failed(e);
     if (on) watch.disconnect();
   }
   busy = false; buttons(); draw();
@@ -304,8 +349,17 @@ watch.addEventListener('heartFailed', () => { setMeasuring(false); status('Sem l
 watch.addEventListener('heartStopped', () => { if (measuring) { setMeasuring(false); status(lastRead()); } });
 watch.addEventListener('disconnected', () => { on = false; setMeasuring(false); });
 
-$('go').onclick = () => update(false);
-$('all').onclick = () => update(true);
+function show(name) {
+  tab = name;
+  for (const t of ['health', 'face']) { $(t).hidden = t !== name; $(`t-${t}`).setAttribute('aria-selected', t === name); }
+  if (!busy && navigator.bluetooth) status(name === 'face' ? 'O envio leva alguns minutos. Deixe o app da QCY fechado.' : lastRead());
+  buttons();
+}
+const faces = editor($('face'), status), act = (all) => (tab === 'face' ? sendFace(all) : update(all));
+$('t-health').onclick = () => show('health');
+$('t-face').onclick = () => show('face');
+$('go').onclick = () => act(false);
+$('all').onclick = () => act(true);
 $('off').onclick = () => watch.disconnect();
 live.onclick = measure;
 $('unlink').onclick = () => saveMission(null);
@@ -318,7 +372,7 @@ $('copy').onclick = async () => {
 status(navigator.bluetooth ? lastRead() : 'Abra esta página no Bluefy para ler o relógio');
 buttons(); draw(); showMission(); offerLink();
 addEventListener('hashchange', offerLink);
-if (mission && store.at > (mission.sent ?? 0)) send();   // ficou algo sem enviar
+if (mission && (mission.face || store.at > (mission.sent ?? 0))) send();   // ficou algo sem enviar
 </script>
 </body>
 </html>

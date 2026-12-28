@@ -2,7 +2,9 @@
 
 Lê dados do **QCY Watch GT** por Bluetooth, direto do navegador, sem o app da QCY.
 
-Mostra passos, sono, batimentos, oxigênio e estresse por dia, com gráficos. Um botão conecta, pareia e lê tudo. Os dados ficam guardados no navegador do celular (até 120 dias). Só saem dele se você ligar a página ao seu painel, pelo link que o painel gera; as configurações do relógio não mudam.
+Mostra passos, sono, batimentos, oxigênio e estresse por dia, com gráficos. Um botão conecta, pareia e lê tudo. Os dados ficam guardados no navegador do celular (até 120 dias). Só saem dele se você ligar a página ao seu painel, pelo link que o painel gera. A cada conexão, a hora do relógio é acertada pela do celular.
+
+Na aba **Mostrador** dá para montar mostradores (hora, ponteiros, data, passos, batimentos, bateria, anel da meta, textos, cor, degradê ou foto) e enviá-los ao relógio.
 
 ## Usar no iPhone
 
@@ -15,8 +17,11 @@ Mostra passos, sono, batimentos, oxigênio e estresse por dia, com gráficos. Um
 
 - `watch.js`: comunicação com o relógio, sem interface, para reaproveitar em outros sites.
 - `history.js`: decodifica o histórico (passos, batimentos, sono, oxigênio e estresse).
+- `face.js`: monta o arquivo de mostrador.
+- `mostrador.js`: editor de mostradores.
 - `index.html`: a interface.
+- `test.mjs`: testes do arquivo e do envio (`node test.mjs`).
 
 Não guarde dados de saúde neste repositório: ele é público.
 
-O protocolo foi entendido a partir do projeto [WatchGT](https://github.com/Mashrafi-Zaman/WatchGT). Projeto independente, sem ligação com a QCY.
+O protocolo e o formato dos mostradores foram entendidos a partir dos projetos [WatchGT](https://github.com/Mashrafi-Zaman/WatchGT) e [solis-gts](https://github.com/Vyr0-the-dev/solis-gts). Projeto independente, sem ligação com a QCY.
