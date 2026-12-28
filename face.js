@@ -29,8 +29,8 @@ export function pack(px, w, h) {
     for (let x = 0; x < w;) {
       const p = (y * w + x) * 2;
       let run = 1;
-      while (x + run < w && run < 127 && px[p] === px[p + run * 2] && px[p + 1] === px[p + run * 2 + 1]) run++;
-      if (head < 0 || body[head + 1] !== run || body[head] === 255) { head = body.length; body.push(0, run); }
+      while (x + run < w && run < 255 && px[p] === px[p + run * 2] && px[p + 1] === px[p + run * 2 + 1]) run++;
+      if (head < 0 || body[head + 1] !== run || run > 127 || body[head] === 255) { head = body.length; body.push(0, run); }
       body[head]++; body.push(px[p], px[p + 1]);
       x += run;
     }

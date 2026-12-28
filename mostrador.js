@@ -1,5 +1,5 @@
 // Editor de mostradores: desenha, deixa arrastar os itens e gera o arquivo para o relógio.
-import { T, CHARS, build, rgb565 } from './face.js?v=4';
+import { T, CHARS, build, rgb565 } from './face.js?v=5';
 
 const FONTS = { forte: ['Forte', '800 1px system-ui'], redonda: ['Redonda', '700 1px ui-rounded, system-ui'], fina: ['Fina', '200 1px system-ui'],
   estreita: ['Estreita', '700 1px "Avenir Next Condensed", "Arial Narrow", sans-serif'], classica: ['Clássica', '700 1px ui-serif, Georgia, serif'], digital: ['Máquina', '700 1px ui-monospace, Menlo, monospace'] };
@@ -86,18 +86,27 @@ function shape(item, s, now) {
   return { w: x + sample.length * d.w, h: d.h, list };
 }
 
+/** Diminui o que for mais largo que a tela. */
+function sized(item, s, now) {
+  let fit = item, f = shape(item, s, now);
+  while (!FIXED.includes(item.kind) && f.w > s.width * .98 && fit.size > 1) { fit = { ...fit, size: fit.size * .94 }; f = shape(fit, s, now); }
+  return { size: fit.size, f };
+}
+
 /** Desenha tudo. Devolve o fundo, a prévia e as peças já no lugar. */
 function compose(state, s) {
   const W = s.width, H = s.height, d = new Date(), now = { h: 10, m: 9, week: d.getDay(), day: d.getDate(), month: d.getMonth() + 1 };
   const back = canvas(W, H), b = pen(back), bg = state.bg, pieces = [], boxes = [];
   b.fillStyle = bg.kind === 'photo' ? '#000' : bg.c1;
-  if (bg.kind === 'gradient') { const g = b.createLinearGradient(0, 0, 0, H); g.addColorStop(0, bg.c1); g.addColorStop(1, bg.c2); b.fillStyle = g; }
   b.fillRect(0, 0, W, H);
+  if (bg.kind === 'gradient') {   // linha a linha, cada uma de uma cor só: o degradê do navegador é granulado e pesa 15 vezes mais
+    const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), a = rgb(bg.c1), z = rgb(bg.c2);
+    for (let y = 0; y < H; y++) { b.fillStyle = `rgb(${a.map((v, i) => Math.round(v + (z[i] - v) * y / (H - 1)))})`; b.fillRect(0, y, W, 1); }
+  }
   const p = bg.kind === 'photo' && photos.get(bg.photo);
   if (p) { const z = Math.max(W / p.width, H / p.height); b.drawImage(p, (W - p.width * z) / 2, (H - p.height * z) / 2, p.width * z, p.height * z); b.fillStyle = `rgba(0,0,0,${bg.dim ?? .3})`; b.fillRect(0, 0, W, H); }
   for (const item of state.items) {
-    let fit = item, f = shape(item, s, now);
-    while (!FIXED.includes(item.kind) && f.w > W * .98 && fit.size > 1) { fit = { ...fit, size: fit.size * .94 }; f = shape(fit, s, now); }
+    const { f } = sized(item, s, now);
     const fixed = FIXED.includes(item.kind), x = fixed ? 0 : Math.round(Math.min(W - f.w, Math.max(0, item.x * W / 100 - f.w / 2))), y = fixed ? 0 : Math.round(Math.min(H - f.h, Math.max(0, item.y * H / 100 - f.h / 2)));
     boxes.push({ item, x, y, w: f.w, h: f.h, fixed });
     if (item.kind === 'ring') { b.save(); b.globalAlpha = .22; b.strokeStyle = item.color; b.lineWidth = f.t; b.beginPath(); b.arc(W / 2, H / 2, f.r, 0, 7); b.stroke(); b.restore(); }
@@ -116,9 +125,43 @@ function compose(state, s) {
 }
 
 function average(px) { let r = 0, g = 0, b = 0, n = 0; for (let i = 0; i < px.length; i += 16) { r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; } return [r / n, g / n, b / n]; }
-function file(state, s, id) {
+/** Junta pixels vizinhos na horizontal, para a foto pesar menos. */
+function coarse(px, w, k) {
+  if (k < 2) return px;
+  for (let y = 0; y < px.length; y += w * 4) for (let x = 0; x < w; x += k) {
+    const n = Math.min(k, w - x);
+    for (let j = 0; j < 3; j++) { let v = 0; for (let i = 0; i < n; i++) v += px[y + (x + i) * 4 + j]; for (let i = 0; i < n; i++) px[y + (x + i) * 4 + j] = v / n; }
+  }
+  return px;
+}
+/**
+ * Gera um arquivo de até limit bytes. Primeiro simplifica a foto; se não bastar, diminui os números maiores,
+ * que são o que mais pesa. Muda o tamanho dos itens em state e devolve em cut os que mudaram.
+ */
+export function fitted(state, s, id, limit) {
+  const cut = new Set(), now = { h: 10, m: 9, week: 0, day: 1, month: 1 };
+  const weigh = (item) => { const { size, f } = sized(item, s, now), q = f.list.find((q) => q.n === 14 && q.type !== T.WEEK); return { item, size, bytes: q ? q.w * q.h * 28 : 0 }; };
+  const was = new Map(state.items.map((x) => [x, sized(x, s, now).size])), isPhoto = state.bg.kind === 'photo';
+  let k = isPhoto ? 1 : 3;
+  for (let turn = 0; turn < 40; turn++) {
+    const bytes = file(state, s, id, k);
+    if (bytes.length <= limit) return { bytes, cut: [...cut] };
+    if (k < 3) { k++; continue; }
+    let over = bytes.length - limit;
+    while (over > 0) {
+      // com foto, nenhum número perde mais de 40% antes de a foto ficar mais simples
+      const top = state.items.map(weigh).filter((x) => x.bytes && x.size > Math.max(4, isPhoto && k < 10 ? was.get(x.item) * .6 : 0)).sort((a, b) => b.bytes - a.bytes)[0];
+      if (!top && isPhoto && k < 10) { k++; break; }
+      if (!top) throw new Error('não coube no relógio. Tire um item ou troque a foto por uma cor');
+      top.item.size = Math.max(4, Math.round(top.size * .95 * 4) / 4 - .25); cut.add(top.item);
+      over -= top.bytes - weigh(top.item).bytes;
+    }
+  }
+  throw new Error('não coube no relógio. Tire um item');
+}
+function file(state, s, id, k) {
   const { back, show, pieces } = compose(state, s), W = s.width, H = s.height, b = pen(back), all = (c) => pen(c).getImageData(0, 0, W, H).data;
-  const parts = [{ type: T.BACK, x: 0, y: 0, w: W, h: H, frames: [rgb565(all(back))] }], tones = new Map();
+  const parts = [{ type: T.BACK, x: 0, y: 0, w: W, h: H, frames: [rgb565(state.bg.kind === 'photo' ? coarse(all(back), W, k) : all(back))] }], tones = new Map();
   for (const q of pieces) {
     // Números usam uma cor média de fundo, para os algarismos iguais dividirem as mesmas imagens e o arquivo ficar menor.
     const x = q.turn ? q.x - q.w / 2 : q.x, y = q.turn ? q.y - q.h / 2 : q.y, box = q.turn ? { x, y, w: q.w, h: q.h } : q.box;
@@ -140,7 +183,7 @@ function file(state, s, id) {
   m.fillStyle = '#000'; m.fillRect(0, 0, W, H);
   if (round(s)) { m.beginPath(); m.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, 7); m.clip(); }
   m.drawImage(show, 0, 0);
-  const px = all(mini); if (state.bg.kind === 'photo') for (let i = 0; i < px.length; i++) if (i % 4 < 3) px[i] &= 0xe0;   // a miniatura da lista não precisa de tantas cores
+  const px = state.bg.kind === 'photo' ? coarse(all(mini), W, Math.max(3, k)) : all(mini); if (state.bg.kind === 'photo') for (let i = 0; i < px.length; i++) if (i % 4 < 3) px[i] &= 0xe0;   // a miniatura da lista não precisa de tantas cores
   parts.push({ type: T.PREVIEW, x: 0, y: 0, w: W, h: H, frames: [rgb565(px)] });
   return build({ id, w: W, h: H, screen: s.screen, packed: s.packed }, parts);
 }
@@ -151,9 +194,9 @@ const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); retu
 const h = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) k.startsWith('aria') || k === 'for' ? e.setAttribute(k, v) : e[k] = v; e.append(...kids); return e; };
 
 export function editor(root, say) {
-  let screen = { ...SCREEN, ...read('tela', {}) }, state = read('mostrador', null) ?? clone(PRESETS.Painel), sel = null, view, drag, queued;
-  const stage = h('canvas', { id: 'stage', tabIndex: 0, 'aria-label': 'Prévia do mostrador. Toque num item e arraste, ou use as setas.' }), add = h('div', { className: 'chips' }), panel = h('div'), back = h('div'), models = h('div', { className: 'faces' }), mine = h('div', { className: 'faces' }), mineBox = h('section', {}, h('h3', { textContent: 'Já enviados' }), mine);
-  root.replaceChildren(h('div', { id: 'stagebox' }, stage), h('p', { className: 'hint', textContent: 'Toque num item para mudar e arraste para mover.' }), panel, h('section', {}, h('h3', { textContent: 'Mostrar' }), add), h('section', {}, h('h3', { textContent: 'Fundo' }), back), h('section', {}, h('h3', { textContent: 'Modelos' }), models), mineBox);
+  let screen = { ...SCREEN, ...read('tela', {}) }, state = read('mostrador', null) ?? clone(PRESETS.Painel), sel = null, view, drag, queued, later;
+  const stage = h('canvas', { id: 'stage', tabIndex: 0, 'aria-label': 'Prévia do mostrador. Toque num item e arraste, ou use as setas.' }), add = h('div', { className: 'chips' }), panel = h('div'), back = h('div'), models = h('div', { className: 'faces' }), mine = h('div', { className: 'faces' }), meter = h('p', { className: 'hint' }), mineBox = h('section', {}, h('h3', { textContent: 'Já enviados' }), mine);
+  root.replaceChildren(h('div', { id: 'stagebox' }, stage), meter, panel, h('section', {}, h('h3', { textContent: 'Mostrar' }), add), h('section', {}, h('h3', { textContent: 'Fundo' }), back), h('section', {}, h('h3', { textContent: 'Modelos' }), models), mineBox);
 
   function paint() {
     queued = 0; view = compose(state, screen);
@@ -163,7 +206,18 @@ export function editor(root, say) {
     if (box && !box.fixed) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.setLineDash([8, 6]); c.strokeRect(box.x - 5, box.y - 5, box.w + 10, box.h + 10); c.strokeStyle = '#000'; c.lineDashOffset = 7; c.strokeRect(box.x - 5, box.y - 5, box.w + 10, box.h + 10); }
   }
   const redraw = () => { queued ||= requestAnimationFrame(paint); };
-  const keep = () => write('mostrador', state);
+  const keep = () => { clearTimeout(later); later = setTimeout(fit, 500); return write('mostrador', state); };
+  const limit = () => Math.min(screen.room ? screen.room * .98 : 700000, screen.limit ?? Infinity);
+  /** O que está na prévia sempre cabe no relógio. */
+  function fit(id = 1) {
+    clearTimeout(later);
+    try {
+      const { bytes, cut } = fitted(state, screen, id, limit());
+      meter.textContent = cut.length ? `Diminuí para caber no relógio: ${new Intl.ListFormat('pt-BR').format(cut.map((x) => KINDS[x.kind].toLowerCase()))}.` : 'Toque num item para mudar e arraste para mover.';
+      if (cut.length) { write('mostrador', state); showPanel(); redraw(); }
+      return bytes;
+    } catch (e) { meter.textContent = e.message[0].toUpperCase() + e.message.slice(1) + '.'; if (id !== 1) throw e; }
+  }
   const field = (label, input) => h('label', { className: 'field' }, h('span', { textContent: label }), input);
   const range = (min, max, step, value, on) => h('input', { type: 'range', min, max, step, value, oninput: (e) => { on(+e.target.value); redraw(); }, onchange: keep });
   const color = (value, on) => h('input', { type: 'color', value, oninput: (e) => { on(e.target.value); redraw(); }, onchange: keep });
@@ -228,11 +282,13 @@ export function editor(root, say) {
   stage.onpointerup = stage.onpointercancel = () => { if (drag && sel && Math.abs(sel.x - 50) < 2) { sel.x = 50; redraw(); } drag = null; keep(); };   // encaixa no centro
   stage.onkeydown = (e) => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d && sel) { e.preventDefault(); move(...d); keep(); } };
 
-  (state.bg.photo ? photo(state.bg.photo).catch(() => {}) : Promise.resolve()).then(() => { controls(); lists(); });
+  (state.bg.photo ? photo(state.bg.photo).catch(() => {}) : Promise.resolve()).then(() => { controls(); lists(); fit(); });
   return {
     /** O relógio disse o tamanho da tela. */
-    setScreen(s) { if (s.width && s.height) { screen = { ...SCREEN, ...s }; write('tela', s); controls(); lists(); } },
-    file() { const id = 80000000 + Math.floor(Date.now() / 1000) % 9000000; return { id, bytes: file(state, screen, id) }; },
+    setScreen(s) { if (s.width && s.height) { screen = { ...SCREEN, ...s }; if (screen.width === s.width) screen.limit = read('tela', {}).limit; write('tela', { ...s, limit: screen.limit }); controls(); lists(); } },
+    /** O relógio recusou este tamanho: daqui em diante, faz menor. */
+    refused(size) { screen.limit = Math.floor(size * .8); write('tela', { ...read('tela', {}), limit: screen.limit }); },
+    file() { const id = 80000000 + Math.floor(Date.now() / 1000) % 9000000; return { id, bytes: fit(id) }; },
     /** Guarda na lista dos enviados e devolve a imagem pequena. */
     sent(id) {
       const c = small(compose(state, screen).show), pic = c.toDataURL('image/jpeg', .8), list = [{ id, at: Date.now(), pic, state: clone(state) }, ...read('mostradores', [])].slice(0, 12);

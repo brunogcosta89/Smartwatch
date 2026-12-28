@@ -36,6 +36,8 @@ export function parse(f) {
   }
 }
 
+const tooBig = () => Object.assign(new Error('o mostrador ficou grande demais para o relógio'), { tooBig: true });
+
 /** A lista de recursos diz se o relógio só responde depois de pareado. */
 export const needsBind = (v) => v.length >= 15 && (v[v.length - 13] & 4) !== 0;
 
@@ -234,7 +236,7 @@ export class Watch extends EventTarget {
   /** Envia um mostrador pronto (face.js). info é a resposta de face(). */
   async sendFace(file, info, onProgress) {
     if (!this.#extra) throw new Error('este relógio não abriu o canal de mostradores');
-    if (info.room && file.length > info.room) throw new Error('o mostrador ficou grande demais para o relógio');
+    if (info.room && file.length > info.room) throw tooBig();
     if (info.slots > 1) { const n = await this.#slot(Math.min(info.slots, 9)); await this.#ask('faceSlotSet', 0x26, 0x06, n); }
     // O tamanho do pacote depende do celular, que não o informa: tenta o maior e diminui se for recusado.
     const sizes = [...new Set([244, 182, 20].map((n) => Math.min(n, this.#max)))];
@@ -254,7 +256,7 @@ export class Watch extends EventTarget {
     let next = 0, retries = 0, sent = 0;
     const status = (s) => {
       if (s?.code === 1) throw new Error('o relógio recebeu com erro. Tente de novo com o celular mais perto');
-      if (s?.code === 2) throw new Error('o mostrador ficou grande demais para o relógio');
+      if (s?.code === 2) throw tooBig();
       if (s?.code !== 3) return false;
       if (++retries > 12) throw new Error('o sinal está fraco. Aproxime o celular do relógio');
       next = s.from; return true;

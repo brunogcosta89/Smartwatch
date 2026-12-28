@@ -28,7 +28,7 @@ assert.equal(v.getUint32(24 + 4, true), 24 + 72 + 2);
 assert.throws(() => build({ id: 1, w: 3, h: 3, screen: 2, packed: true }, [part(T.HOUR, 2)]), /fora da tela/);
 
 /* ---- Envio ---- */
-function fake({ again = 0, max = 244, slots = 2, small = false } = {}) {
+function fake({ limit = Infinity, again = 0, max = 244, slots = 2, small = false } = {}) {
   const got = [], log = []; let tries = again, size;
   const chr = () => Object.assign(new EventTarget(), { startNotifications: async () => {}, readValue: async () => new DataView(new ArrayBuffer(15)) });
   const n = chr(), w = chr(), n2 = chr(), w2 = chr(), dev = new EventTarget();
@@ -41,7 +41,7 @@ function fake({ again = 0, max = 244, slots = 2, small = false } = {}) {
     if (d[1] === 5) say(0x26, 5, d[2], ...(d[2] === 1 ? [255, 255, 255, 255] : [0, 0, 0, 9]));
     if (d[1] === 6) say(0x26, 6, d[2]);
     if (d[1] === 2) { got.length = 0; say(0x26, 2); }
-    if (d[1] === 3) say(0x26, 3, 0);
+    if (d[1] === 3) say(0x26, 3, got.length * 241 > limit ? 2 : 0);
   };
   w2.writeValueWithResponse = async (d) => {
     if (small && d.length > 20) throw new Error('longo demais');
@@ -67,4 +67,6 @@ for (const how of [{}, { again: 1 }, { small: true }, { max: 20 }, { slots: 1 }]
 }
 fake(); const w = new Watch(); await w.connect();
 await assert.rejects(w.sendFace(big, { slots: 1, room: 100 }, () => {}), /grande demais/);
+fake({ limit: 9000 }); const w3 = new Watch(); await w3.connect();
+await assert.rejects(w3.sendFace(big, { slots: 1, room: 0 }, () => {}), (e) => e.tooBig);      // o relógio também pode recusar no fim
 console.log('ok');
